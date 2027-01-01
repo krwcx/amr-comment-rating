@@ -2,7 +2,7 @@
 /*
  * Plugin Name: Amr - CPT Comments Star Rating
  * Description: Adds Star Ratings to selected Post Types comments.
- * Version: 0.0.1
+ * Version: 0.1.0
  * Text Domain: amr-comment-rating
  * Domain Path: /languages
  * Author: krwcx
@@ -21,36 +21,260 @@ function amr_comment_rating_load_textdomain() {
     load_plugin_textdomain( 'amr-comment-rating', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
 }
 
+define( 'AMR_COMMENT_RATING_OPTION', 'amr_comment_rating_post_types' );
+
+/**
+ * Post types that currently have the star rating system enabled.
+ *
+ * Returns an empty array when ratings are disabled. When the option was never
+ * saved, the legacy hardcoded default `member` post type is used, and a value
+ * saved by the previous single-select version of the settings page
+ * (`amr_comment_rating_post_type`) is migrated on the fly, so existing ratings
+ * keep working after the update.
+ *
+ * @return string[] List of post type slugs.
+ */
+function amr_comment_rating_get_post_types() {
+    $stored = get_option( AMR_COMMENT_RATING_OPTION, '__unset__' );
+
+    if ( '__unset__' === $stored ) {
+        $legacy = get_option( 'amr_comment_rating_post_type', '__unset__' );
+
+        $stored = ( '__unset__' === $legacy ) ? array( 'member' ) : (array) $legacy;
+    }
+
+    $post_types = array();
+    foreach ( (array) $stored as $post_type ) {
+        if ( is_scalar( $post_type ) ) {
+            $post_types[] = sanitize_key( (string) $post_type );
+        }
+    }
+
+    // Ignore empty values and post types that no longer exist.
+    $post_types = array_filter( $post_types );
+    $post_types = array_filter( $post_types, 'post_type_exists' );
+
+    return array_values( array_unique( $post_types ) );
+}
+
+/**
+ * Whether the given post type has the star rating system enabled.
+ *
+ * @param string $post_type Post type slug to test.
+ * @return bool
+ */
+function amr_comment_rating_is_supported_post_type( $post_type ) {
+    return in_array( $post_type, amr_comment_rating_get_post_types(), true );
+}
+
+/**
+ * Whether the rating UI/scripts should be loaded for the current request
+ * (i.e. we are on a singular view of one of the selected post types).
+ *
+ * @return bool
+ */
+function amr_comment_rating_is_enabled_for_current_view() {
+    $post_types = amr_comment_rating_get_post_types();
+
+    return ! empty( $post_types ) && is_singular( $post_types );
+}
+
 // add js 
 
 add_action( 'wp_enqueue_scripts', 'wpp_comment_rating_scripts' );
 function wpp_comment_rating_scripts() {
-    global $wpp_supported_post_types;
-    if ( is_singular( $wpp_supported_post_types ) ) {
+    if ( amr_comment_rating_is_enabled_for_current_view() ) {
         wp_enqueue_script( 'wpp-comment-rating-script', plugins_url( '/', __FILE__ ) . 'assets/comment-rating.js', ['jquery'], '1.0', true );
     }
 }
 
-// Define the supported post types
-$wpp_supported_post_types = ['member'];
-
 // Enqueue the plugin's styles.
 add_action( 'wp_enqueue_scripts', 'wpp_comment_rating_styles' );
 function wpp_comment_rating_styles() {
-    global $wpp_supported_post_types;
-    if ( is_singular( $wpp_supported_post_types ) ) {
+    if ( amr_comment_rating_is_enabled_for_current_view() ) {
         wp_register_style( 'wpp-comment-rating-styles', plugins_url( '/', __FILE__ ) . 'assets/style.css' );
         wp_enqueue_style( 'dashicons' );
         wp_enqueue_style( 'wpp-comment-rating-styles' );
     }
 }
 
+/**
+ * Public post types that have comments enabled - the choices offered in the
+ * settings page dropdown.
+ *
+ * @return array<string,string> Post type slug => label.
+ */
+function amr_comment_rating_get_available_post_types() {
+    $choices = array();
+
+    $post_types = get_post_types( array( 'public' => true ), 'objects' );
+
+    foreach ( $post_types as $post_type ) {
+        // Media attachments are public and support comments, but a star rating
+        // does not make sense there.
+        if ( 'attachment' === $post_type->name ) {
+            continue;
+        }
+
+        if ( ! post_type_supports( $post_type->name, 'comments' ) ) {
+            continue;
+        }
+
+        $choices[ $post_type->name ] = $post_type->labels->singular_name . ' (' . $post_type->name . ')';
+    }
+
+    /**
+     * Filter the post types offered in the rating settings dropdown.
+     *
+     * @param array<string,string> $choices Post type slug => label.
+     */
+    return apply_filters( 'amr_comment_rating_available_post_types', $choices );
+}
+
+// Register the settings page.
+add_action( 'admin_menu', 'amr_comment_rating_add_settings_page' );
+function amr_comment_rating_add_settings_page() {
+    add_options_page(
+        __( 'Comment Star Rating', 'amr-comment-rating' ),
+        __( 'Comment Star Rating', 'amr-comment-rating' ),
+        'manage_options',
+        'amr-comment-rating',
+        'amr_comment_rating_render_settings_page'
+    );
+}
+
+add_action( 'admin_init', 'amr_comment_rating_register_settings' );
+function amr_comment_rating_register_settings() {
+    register_setting(
+        'amr_comment_rating_settings',
+        AMR_COMMENT_RATING_OPTION,
+        array(
+            'type'              => 'array',
+            'sanitize_callback' => 'amr_comment_rating_sanitize_post_types',
+            'default'           => array(),
+        )
+    );
+
+    add_settings_section(
+        'amr_comment_rating_general',
+        __( 'Star Rating Settings', 'amr-comment-rating' ),
+        'amr_comment_rating_settings_section_intro',
+        'amr-comment-rating'
+    );
+
+    add_settings_field(
+        AMR_COMMENT_RATING_OPTION,
+        __( 'Post types', 'amr-comment-rating' ),
+        'amr_comment_rating_post_type_field',
+        'amr-comment-rating',
+        'amr_comment_rating_general'
+    );
+}
+
+/**
+ * Sanitize the selected post types: only comment enabled post types are allowed.
+ *
+ * @param mixed $value Submitted value.
+ * @return string[]
+ */
+function amr_comment_rating_sanitize_post_types( $value ) {
+    $available = amr_comment_rating_get_available_post_types();
+    $selected  = array();
+    $invalid   = array();
+
+    foreach ( (array) $value as $post_type ) {
+        $post_type = sanitize_key( (string) $post_type );
+
+        if ( '' === $post_type ) {
+            continue;
+        }
+
+        if ( ! isset( $available[ $post_type ] ) ) {
+            $invalid[] = $post_type;
+            continue;
+        }
+
+        $selected[] = $post_type;
+    }
+
+    if ( $invalid && function_exists( 'add_settings_error' ) ) {
+        add_settings_error(
+            AMR_COMMENT_RATING_OPTION,
+            'amr_comment_rating_invalid_post_type',
+            sprintf(
+                /* translators: %s: comma separated list of post type slugs. */
+                __( 'These post types do not support comments and were not saved: %s', 'amr-comment-rating' ),
+                implode( ', ', $invalid )
+            ),
+            'error'
+        );
+    }
+
+    return array_values( array_unique( $selected ) );
+}
+
+function amr_comment_rating_settings_section_intro() {
+    echo '<p>' . esc_html__( 'Choose the post types that should use the comments star rating system.', 'amr-comment-rating' ) . '</p>';
+}
+
+function amr_comment_rating_post_type_field() {
+    $current   = amr_comment_rating_get_post_types();
+    $available = amr_comment_rating_get_available_post_types();
+
+    // Keep the current values selectable even if they no longer support comments.
+    foreach ( $current as $post_type ) {
+        if ( ! isset( $available[ $post_type ] ) ) {
+            $available = array( $post_type => $post_type ) + $available;
+        }
+    }
+    ?>
+    <select name="<?php echo esc_attr( AMR_COMMENT_RATING_OPTION ); ?>[]" id="<?php echo esc_attr( AMR_COMMENT_RATING_OPTION ); ?>" multiple="multiple" size="8">
+        <?php foreach ( $available as $slug => $label ) : ?>
+            <option value="<?php echo esc_attr( $slug ); ?>" <?php selected( in_array( $slug, $current, true ) ); ?>><?php echo esc_html( $label ); ?></option>
+        <?php endforeach; ?>
+    </select>
+    <p class="description">
+        <?php esc_html_e( 'Only post types with comments enabled are listed. Hold Ctrl (or Cmd on Mac) to select multiple post types. Selecting none disables the rating system. The star rating form, comment rating display and average rating shortcode will only work for the selected post types.', 'amr-comment-rating' ); ?>
+    </p>
+    <?php
+}
+
+function amr_comment_rating_render_settings_page() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    ?>
+    <div class="wrap">
+        <h1><?php echo esc_html( get_admin_page_title() ); ?></h1>
+        <form action="options.php" method="post">
+            <?php
+            settings_fields( 'amr_comment_rating_settings' );
+            do_settings_sections( 'amr-comment-rating' );
+            submit_button();
+            ?>
+        </form>
+    </div>
+    <?php
+}
+
+// Add a shortcut to the settings page on the plugins screen.
+add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), 'amr_comment_rating_action_links' );
+function amr_comment_rating_action_links( $links ) {
+    $url = admin_url( 'options-general.php?page=amr-comment-rating' );
+
+    array_unshift(
+        $links,
+        '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'amr-comment-rating' ) . '</a>'
+    );
+
+    return $links;
+}
+
 // Create the rating interface.
 add_action( 'comment_form_logged_in_after', 'wpp_comment_rating_rating_field' );
 add_action( 'comment_form_after_fields', 'wpp_comment_rating_rating_field' );
 function wpp_comment_rating_rating_field() {
-    global $wpp_supported_post_types;
-    if ( ! in_array( get_post_type(), $wpp_supported_post_types ) ) {
+    if ( ! amr_comment_rating_is_supported_post_type( get_post_type() ) ) {
         return;
     }
     ?>
@@ -78,8 +302,9 @@ function wpp_comment_rating_rating_field() {
 // Save the rating submitted by the user.
 add_action( 'comment_post', 'wpp_comment_rating_save_comment_rating' );
 function wpp_comment_rating_save_comment_rating( $comment_id ) {
-    global $wpp_supported_post_types;
-    if ( ! in_array( get_post_type( $_POST['comment_post_ID'] ), $wpp_supported_post_types ) ) {
+    $post_id = isset( $_POST['comment_post_ID'] ) ? absint( $_POST['comment_post_ID'] ) : 0;
+
+    if ( ! amr_comment_rating_is_supported_post_type( get_post_type( $post_id ) ) ) {
         return;
     }
     if ( ( isset( $_POST['rating'] ) ) && ( '' !== $_POST['rating'] ) ) {
@@ -91,8 +316,7 @@ function wpp_comment_rating_save_comment_rating( $comment_id ) {
 // Make the rating required.
 if ( ! function_exists( 'wpp_comment_rating_require_rating' ) ) {
     function wpp_comment_rating_require_rating( $commentdata ) {
-        global $wpp_supported_post_types;
-        if ( ! in_array( get_post_type( $commentdata['comment_post_ID'] ), $wpp_supported_post_types ) ) {
+        if ( ! amr_comment_rating_is_supported_post_type( get_post_type( $commentdata['comment_post_ID'] ) ) ) {
             return $commentdata;
         }
         if ( ! is_admin() && ( ! isset( $_POST['rating'] ) || 0 === intval( $_POST['rating'] ) ) ) {
@@ -106,9 +330,8 @@ if ( ! function_exists( 'wpp_comment_rating_require_rating' ) ) {
 // Display the rating on a submitted comment.
 add_filter( 'comment_text', 'wpp_comment_rating_display_rating');
 function wpp_comment_rating_display_rating( $comment_text ) {
-    global $wpp_supported_post_types;
     $wpp_comment = get_comment( get_comment_ID() );
-    if ( ! $wpp_comment || ! in_array( get_post_type( $wpp_comment->comment_post_ID ), $wpp_supported_post_types ) ) {
+    if ( ! $wpp_comment || ! amr_comment_rating_is_supported_post_type( get_post_type( $wpp_comment->comment_post_ID ) ) ) {
         return $comment_text;
     }
     if ( $rating = get_comment_meta( get_comment_ID(), 'rating', true ) ) {
@@ -136,8 +359,8 @@ add_shortcode( 'member-rating', 'wpp_shortcode_display_average_rating' );
 function wpp_shortcode_display_average_rating( $atts ) {
     global $post;
 
-    // Ensure shortcode is used within a post context
-    if ( is_singular() && isset( $post->ID ) ) {
+    // Ensure shortcode is used within a post context of the rated post type
+    if ( is_singular() && isset( $post->ID ) && amr_comment_rating_is_supported_post_type( get_post_type( $post->ID ) ) ) {
         $average_rating = wpp_get_average_rating( $post->ID );
 
         if ( $average_rating > 0 ) {
