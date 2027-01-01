@@ -1,0 +1,60 @@
+# Copyright (C) 2026 Amr Ali
+# This file is distributed under the GPL v2 or later.
+msgid ""
+msgstr ""
+"Project-Id-Version: Amr - CPT Comments Star Rating 0.0.1\n"
+"Report-Msgid-Bugs-To: https://github.com/amr3li\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"POT-Creation-Date: 2026-12-05T05:56:56+00:00\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"X-Generator: WP-CLI 2.11.0\n"
+"X-Domain: amr-comment-rating\n"
+
+#. Plugin Name of the plugin
+#: amr-comment-rating.php
+msgid "Amr - CPT Comments Star Rating"
+msgstr ""
+
+#. Plugin URI of the plugin
+#: amr-comment-rating.php
+msgid "https://nourpotion.com/"
+msgstr ""
+
+#. Description of the plugin
+#: amr-comment-rating.php
+msgid "Adds Star Ratings to selected Post Types comments."
+msgstr ""
+
+#. Author of the plugin
+#: amr-comment-rating.php
+msgid "Amr Ali"
+msgstr ""
+
+#. Author URI of the plugin
+#: amr-comment-rating.php
+msgid "https://github.com/amr3li"
+msgstr ""
+
+#: amr-comment-rating.php:61
+msgid "Rating"
+msgstr ""
+
+#: amr-comment-rating.php:72
+msgid "0"
+msgstr ""
+
+#: amr-comment-rating.php:101
+msgid "Kindly, Leave a rating"
+msgstr ""
+
+#: amr-comment-rating.php:120
+msgid "User Rating:"
+msgstr ""
+
+#: amr-comment-rating.php:167
+msgid "No ratings yet"
+msgstr ""
